@@ -958,6 +958,14 @@ html[data-density="compact"] .pcard{flex:0 0 30%;max-width:118px}
 .ipgrp{font-size:9.5px;color:var(--dimmer);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 .dtitle{font-size:14px;font-weight:700;margin:0 0 10px}
+
+.dimmer{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:3;transition:opacity .15s linear}
+.unlockbtn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(.9);display:none;place-items:center;
+  width:64px;height:64px;border-radius:50%;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.22);color:#fff;z-index:9;
+  backdrop-filter:blur(8px)}
+.unlockbtn.show{display:grid;animation:pop .2s ease both}
+#player.locked .pctl{opacity:0!important;pointer-events:none!important}
+#player.locked .ytwrap{pointer-events:none}
 </style>
 </head>
 <body>
@@ -1085,6 +1093,8 @@ html[data-density="compact"] .pcard{flex:0 0 30%;max-width:118px}
 <div id="player">
   <div class="stage" id="pStage">
     <video id="video" playsinline webkit-playsinline preload="auto"></video>
+    <div class="dimmer" id="dim"></div>
+    <button class="unlockbtn" id="pUnlock" aria-label="Unlock"><span data-icon="lock"></span></button>
     <div class="ytwrap hidden" id="ytWrap">
       <iframe id="ytFrame" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen frameborder="0" title="Live stream"></iframe>
       <a class="ytopen" id="ytOpen" target="_blank" rel="noopener">Open on YouTube</a>
@@ -1156,7 +1166,7 @@ window.SEED_IPTV=[{"n":"9X Jhakaas","u":"https://amg01281-9xmediapvtltd-9xjhakaa
    StreamBox core: helpers, storage, parsers, network
    ============================================================ */
 'use strict';
-const APP_VERSION = '6.0.0';
+const APP_VERSION = '7.0.0';
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 
@@ -1223,6 +1233,8 @@ const ICON_PATHS = {
   cloudDown: '<path d="M7 17.5h10a3.75 3.75 0 0 0 .4-7.48A5.5 5.5 0 0 0 6.6 9.4 3.6 3.6 0 0 0 7 17.5Z"/><path d="M12 11.5v5M9.8 14.3 12 16.5l2.2-2.2"/>',
   movie: '<rect x="2.5" y="5" width="19" height="14" rx="2.4"/><path d="M7 5v14M17 5v14M2.5 9.5h4.5M17 9.5h4.5M2.5 14.5h4.5M17 14.5h4.5"/>',
   listVideo: '<rect x="2.5" y="4.5" width="19" height="15" rx="2.4"/><path d="M8 4.5v15M4.6 8h1.2M4.6 12h1.2M4.6 16h1.2"/><path d="M12 9.5v5l4-2.5Z" fill="currentColor" stroke="none"/>',
+  repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  shuffle: '<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>',
   speed: '<path d="M12 20a8 8 0 1 1 8-8"/><path d="m12 12 4.5-4.5"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 5.5h-9a2 2 0 0 0-2 2v9"/>',
   trash2: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.8 13h9.4l.8-13"/>',
@@ -2366,9 +2378,7 @@ function homeRail(items, kind) {
         '<div class="pimg round" style="aspect-ratio:1">' + plateHTML(it, 'big') + '</div>' +
         '<div class="ptitle">' + esc(it.name) + '</div><div class="pmeta">' + esc(it.cat || it.group || 'Radio') + '</div></div>'
       : '<div class="pcard hm" role="button" tabindex="0" data-pod="' + it.id + '" style="--i:' + i + '">' +
-        '<div class="pimg sq" style="aspect-ratio:1">' + (it.artwork
-          ? '<img src="' + esc(it.artwork) + '" alt="" loading="lazy" onerror="this.remove()">'
-          : '<span style="font-size:22px;font-weight:800;color:var(--accent)">' + esc(initials(it.name)) + '</span>') + '</div>' +
+        '<div class="pimg sq" style="aspect-ratio:1"><img src="' + esc(podThumb(it)) + '" alt="" loading="lazy" onerror="this.remove()">' + '</div>' +
         '<div class="ptitle">' + esc(it.name) + '</div><div class="pmeta">' + esc(it.author || it.genre || 'Podcast') + '</div></div>'
   ).join('') + '</div>';
 }
@@ -2555,9 +2565,7 @@ function podCard(p, i) {
   const col = colorFor(p.name);
   return '<div class="podcard" role="button" tabindex="0" data-pod="' + p.id + '" style="--i:' + (i || 0) + '">' +
     '<div class="podart" style="background:linear-gradient(140deg,' + col + ',' + shade(col) + ')">' +
-    (p.artwork
-      ? '<img src="' + esc(p.artwork) + '" alt="" loading="lazy" onerror="this.remove()">'
-      : '<span style="font-size:26px;font-weight:800;color:#fff">' + esc(initials(p.name)) + '</span>') +
+    '<img src="' + esc(podThumb(p)) + '" alt="" loading="lazy" onerror="this.remove()">' +
     '<span class="pbadge">' + icon('play') + '</span></div>' +
     '<div class="podname">' + esc(p.name) + '</div>' +
     '<div class="podau">' + esc(p.author || p.genre || 'Podcast') + '</div></div>';
@@ -2998,6 +3006,44 @@ async function syncRadioBrowser() {
   save(true); buildLibrary(); renderRadio(); toast(items.length + ' stations synced');
 }
 
+
+/* ---------- podcast artwork ---------- */
+function svgCover(name) {
+  const col = colorFor(name);
+  const ini = (initials(name) || 'P').replace(/[<>&]/g, '');
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">' +
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + col + '"/>' +
+    '<stop offset="1" stop-color="#12131a"/></linearGradient></defs>' +
+    '<rect width="300" height="300" fill="url(#g)"/>' +
+    '<circle cx="150" cy="150" r="96" fill="rgba(255,255,255,.10)"/>' +
+    '<text x="150" y="176" font-family="system-ui,Segoe UI,Roboto,sans-serif" font-size="104" font-weight="800" ' +
+    'fill="#fff" text-anchor="middle">' + ini + '</text></svg>';
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+function podThumb(p) {
+  return p.artwork || ((DB.podArt || {})[p.id]) || svgCover(p.name);
+}
+function feedArtwork(xml) {
+  try {
+    const m = xml.match(/<itunes:image[^>]*href=["']([^"']+)["']/i) || xml.match(/<image[^>]*>\s*<url>([^<]+)<\/url>/i) || xml.match(/<media:thumbnail[^>]*url=["']([^"']+)["']/i);
+    return m ? m[1].trim() : '';
+  } catch (e) { return ''; }
+}
+async function backfillPodArt(limit) {
+  DB.podArt = DB.podArt || {};
+  const need = STATE.pods.filter((p) => !p.artwork && !DB.podArt[p.id] && p.feed).slice(0, limit || 12);
+  let got = 0;
+  for (const p of need) {
+    try {
+      const xml = await fetchText(p.feed, { timeout: 12000 });
+      const art = feedArtwork(xml);
+      if (art) { DB.podArt[p.id] = art; p.artwork = art; got++; }
+    } catch (e) { }
+  }
+  if (got) { save(true); renderPod(); renderHome(); }
+  return got;
+}
+
 /* ---------- podcasts ---------- */
 function itunes(term, limit) {
   const url = 'https://itunes.apple.com/search?term=' + encodeURIComponent(term) + '&entity=podcast&country=in&limit=' + (limit || 25);
@@ -3017,6 +3063,7 @@ async function openPodcast(p) {
       feed = res[0].feedUrl; art = art || res[0].artworkUrl600 || res[0].artworkUrl100; author = author || res[0].artistName;
     }
     const xml = await fetchText(feed, { timeout: 20000 });
+    if (!art) { art = feedArtwork(xml) || ''; if (art) { DB.podArt = DB.podArt || {}; DB.podArt[p.id] = art; } }
     const eps = parseRSS(xml);
     if (!eps.length) throw new Error('No episodes in feed');
     p.feed = feed; p.artwork = art; p.author = author;
@@ -3039,8 +3086,8 @@ async function openPodcast(p) {
           closeSheet();
           playItem({
             id: 'ep' + hash(e.url), name: e.title, url: e.url, kind: 'pod', group: p.name,
-            logo: art || '', author: author || '', duration: e.duration || 0
-          }, eps.map((x) => ({ id: 'ep' + hash(x.url), name: x.title, url: x.url, kind: 'pod', group: p.name, logo: art || '', duration: x.duration || 0 })));
+            logo: art || podThumb(p), author: author || '', duration: e.duration || 0
+          }, eps.map((x) => ({ id: 'ep' + hash(x.url), name: x.title, url: x.url, kind: 'pod', group: p.name, logo: art || podThumb(p), duration: x.duration || 0 })));
         }));
       }
     });
@@ -4172,7 +4219,11 @@ function applyAspect(a) {
 }
 function nextChannel(dir) {
   if (P.list.length < 2) return toast('No other channel in this list');
-  P.idx = (P.idx + (dir || 1) + P.list.length) % P.list.length;
+  if (DB.settings.shuffle && P.list.length > 2) {
+    let n = P.idx;
+    while (n === P.idx) n = Math.floor(Math.random() * P.list.length);
+    P.idx = n;
+  } else P.idx = (P.idx + (dir || 1) + P.list.length) % P.list.length;
   const it = P.list[P.idx];
   P.retries = 0;
   playItem(it, P.list);
@@ -4240,6 +4291,9 @@ function openPlayerMenu() {
   }
   html += '<div class="ph">Playback</div>' +
     '<button data-m="speed">' + icon('speed') + ' Speed: ' + (video.playbackRate || 1) + '×</button>' +
+    '<button data-m="repeat">' + icon('repeat') + ' Repeat: ' + ({ off: 'Off', one: 'One', all: 'All' }[DB.settings.repeat || 'off']) + '</button>' +
+    '<button data-m="shuffle">' + icon('shuffle') + ' Shuffle: ' + (DB.settings.shuffle ? 'On' : 'Off') + '</button>' +
+    '<button data-m="lock">' + icon('lock') + ' Lock screen</button>' +
     (it.catchup ? '<button data-m="catchup">' + icon('clock') + ' Catch-up</button>' : '') +
     ((video.textTracks && video.textTracks.length) ? '<button data-m="subs">' + icon('sub') + ' Subtitles</button>' : '') +
     '<button data-m="audio">' + icon('volume') + ' Audio only</button>' +
@@ -4262,6 +4316,13 @@ function openPlayerMenu() {
     if (b.dataset.a !== undefined) { if (P.hls) P.hls.audioTrack = +b.dataset.a; m.classList.remove('show'); return; }
     const act = b.dataset.m;
     m.classList.remove('show');
+    if (act === 'repeat') {
+      const order = ['off', 'one', 'all'];
+      DB.settings.repeat = order[(order.indexOf(DB.settings.repeat || 'off') + 1) % order.length];
+      save(true); toast('Repeat: ' + DB.settings.repeat); return;
+    }
+    if (act === 'shuffle') { DB.settings.shuffle = !DB.settings.shuffle; save(true); toast('Shuffle ' + (DB.settings.shuffle ? 'on' : 'off')); return; }
+    if (act === 'lock') { setLocked(true); return; }
     if (act === 'aspect') {
       const order = ['contain', 'cover', 'fill', 'zoom'];
       const i = order.indexOf(P.aspect);
@@ -4595,8 +4656,11 @@ video.addEventListener('error', () => {
   handleFailure(P.item, 1, err.code === 4 ? 'Format not supported' : 'Stream unavailable', P.gen);
 });
 video.addEventListener('ended', () => {
+  const rep = DB.settings.repeat || 'off';
+  if (rep === 'one') { try { video.currentTime = 0; video.play(); } catch (e) { } return; }
   if (P.item && P.item.kind === 'pod') {
     if (P.list.length > 1 && P.idx < P.list.length - 1) nextChannel(1);
+    else if (rep === 'all' && P.list.length > 1) nextChannel(1);
     else { updatePlayIcon(); }
   }
 });
@@ -4984,14 +5048,29 @@ function setVolume(v) {
   showVolHud();
 }
 
+/* screen lock + brightness (MX-style) */
+let BRIGHT = 1;
+function setLocked(on) {
+  $('#player').classList.toggle('locked', !!on);
+  const u = $('#pUnlock'); if (u) u.classList.toggle('show', !!on);
+  if (on) toast('Screen locked — tap the lock to unlock');
+}
+function setBright(v) {
+  BRIGHT = Math.max(0.15, Math.min(1, v));
+  const d = $('#dim'); if (d) d.style.opacity = String((1 - BRIGHT) * 0.9);
+  const hud = $('#volHud');
+  if (hud) { hud.querySelector('span').textContent = Math.round(BRIGHT * 100) + '%'; hud.classList.add('show'); clearTimeout(volHudT); volHudT = setTimeout(() => hud.classList.remove('show'), 1100); }
+}
+
 /* gestures: double-tap seek, long-press 2x, vertical swipe for volume */
 (function initGestures() {
   const stage = $('#pStage');
-  let lastTap = 0, startY = 0, startVol = 1, longT = null, swiping = false, moved = false;
+  let lastTap = 0, startY = 0, startVol = 1, startBright = 1, longT = null, swiping = false, moved = false;
   stage.addEventListener('touchstart', (e) => {
     if (!DB.settings.gestures || e.touches.length !== 1) return;
+    if ($('#player').classList.contains('locked')) return;
     const t = e.touches[0];
-    startY = t.clientY; startVol = video.volume; swiping = false; moved = false;
+    startY = t.clientY; startVol = video.volume; startBright = BRIGHT; swiping = false; moved = false;
     longT = setTimeout(() => {
       if (moved) return;
       video.playbackRate = 2;
@@ -5000,12 +5079,13 @@ function setVolume(v) {
   }, { passive: true });
   stage.addEventListener('touchmove', (e) => {
     if (!DB.settings.gestures || e.touches.length !== 1) return;
+    if ($('#player').classList.contains('locked')) return;
     const t = e.touches[0];
     const dy = t.clientY - startY;
     if (Math.abs(dy) > 18) { moved = true; clearTimeout(longT); }
-    if (moved && t.clientX > window.innerWidth * 0.5 && !e.target.closest('.pmenu')) {
-      swiping = true;
-      setVolume(startVol - dy / 260);
+    if (moved && !e.target.closest('.pmenu')) {
+      if (t.clientX > window.innerWidth * 0.5) { swiping = true; setVolume(startVol - dy / 260); }
+      else { swiping = true; setBright(startBright - dy / 300); }
     }
   }, { passive: true });
   stage.addEventListener('touchend', (e) => {
@@ -5033,17 +5113,19 @@ function setVolume(v) {
 /* mouse: drag vertically to change volume, wheel to nudge it */
 (function initMouseVolume() {
   const stage = $('#pStage');
-  let dragging = false, startY = 0, startVol = 1, moved = false;
+  let dragging = false, startY = 0, startVol = 1, startBright = 1, brightDrag = false, moved = false;
   stage.addEventListener('mousedown', (e) => {
     if (!DB.settings.gestures || e.button !== 0) return;
+    if ($('#player').classList.contains('locked')) return;
     if (e.target.closest('.pbtn') || e.target.closest('.pmenu') || e.target.closest('.perror') || e.target.closest('button')) return;
     dragging = true; moved = false; startY = e.clientY; startVol = video.muted ? 0 : video.volume;
+    startBright = BRIGHT; brightDrag = e.clientX < window.innerWidth * 0.5;
   });
   window.addEventListener('mousemove', (e) => {
     if (!dragging) return;
     const dy = e.clientY - startY;
     if (Math.abs(dy) > 6) moved = true;
-    if (moved) { setVolume(startVol - dy / 220); e.preventDefault(); }
+    if (moved) { if (brightDrag) setBright(startBright - dy / 260); else setVolume(startVol - dy / 220); e.preventDefault(); }
   });
   window.addEventListener('mouseup', () => { dragging = false; });
   stage.addEventListener('wheel', (e) => {
@@ -5055,7 +5137,9 @@ function setVolume(v) {
   }, { passive: false });
 })();
 
+$('#pUnlock').addEventListener('click', (e) => { e.stopPropagation(); setLocked(false); });
 $('#pStage').addEventListener('click', (e) => {
+  if ($('#player').classList.contains('locked')) return;
   if (e.target.closest('.pbtn') || e.target.closest('.pmenu') || e.target.closest('.perror') || e.target.closest('button')) return;
   toggleControls();
 });
@@ -5240,6 +5324,7 @@ function boot() {
 
   setTimeout(() => $('#splash').classList.add('gone'), 620);
   if (DB.settings.autoUpdate !== false) setTimeout(() => dailyRadioUpdate(false).catch(() => { }), 3000);
+  setTimeout(() => backfillPodArt(10).catch(() => { }), 5000);
 
   /* installable PWA shell (works when served over http/https) */
   try {
