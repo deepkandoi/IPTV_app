@@ -1170,7 +1170,7 @@ window.SEED_IPTV=[{"n":"9X Jhakaas","u":"https://amg01281-9xmediapvtltd-9xjhakaa
    StreamBox core: helpers, storage, parsers, network
    ============================================================ */
 'use strict';
-const APP_VERSION = '7.2.0';
+const APP_VERSION = '7.3.0';
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 
@@ -1425,9 +1425,22 @@ function closeDialog() { $('#dialog').classList.remove('show'); if (!$('#sheet')
 const PROXIES = [
   (u) => u,
   (u) => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u),
-  (u) => 'https://corsproxy.io/?' + encodeURIComponent(u),
-  (u) => 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u)
+  (u) => 'https://corsproxy.io/?url=' + encodeURIComponent(u),
+  (u) => 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u),
+  (u) => 'https://cors.eu.org/' + u,
+  (u) => 'https://thingproxy.freeboard.io/fetch/' + u,
+  (u) => 'https://api.cors.lol/?url=' + encodeURIComponent(u),
+  (u) => 'https://api.allorigins.win/get?url=' + encodeURIComponent(u)
 ];
+const TEXT_CACHE = {};
+function unwrapProxy(txt) {
+  // allorigins /get returns {"contents":"…"} — unwrap it
+  const t = (txt || '').trim();
+  if (t.startsWith('{"contents"')) {
+    try { return JSON.parse(t).contents || ''; } catch (e) { return t; }
+  }
+  return txt;
+}
 function fetchOnce(url, timeout) {
   return new Promise((resolve, reject) => {
     const ctl = new AbortController();
@@ -1437,20 +1450,32 @@ function fetchOnce(url, timeout) {
       .catch((e) => { clearTimeout(t); reject(e); });
   });
 }
+function looksLikeFeed(txt) {
+  if (!txt) return false;
+  const t = txt.slice(0, 4000).toLowerCase();
+  return t.indexOf('<rss') > -1 || t.indexOf('<feed') > -1 || t.indexOf('<channel') > -1 || t.indexOf('<rdf:rdf') > -1;
+}
 async function fetchText(url, opts) {
   opts = opts || {};
-  const timeout = opts.timeout || 20000;
-  let lastErr = null;
+  const c = TEXT_CACHE[url];
+  if (c && Date.now() - c.ts < 10 * 60e3) return c.txt;
   const chain = opts.proxy === false ? [PROXIES[0]] : PROXIES;
-  for (let i = 0; i < chain.length; i++) {
-    const target = chain[i](url);
+  const waves = [];
+  for (let i = 0; i < chain.length; i += 2) waves.push(chain.slice(i, i + 2));
+  const per = Math.max(4000, Math.min(9000, opts.timeout || 9000));
+  let lastErr = null;
+  for (let w = 0; w < waves.length; w++) {
     try {
-      const txt = await fetchOnce(target, timeout);
-      if (txt && txt.length > 8) return txt;
-      lastErr = new Error('Empty response');
+      const txt = await Promise.any(waves[w].map((fn) => fetchOnce(fn(url), per).then((t) => {
+        const out = unwrapProxy(t);
+        if (!out || out.length < 8) throw new Error('Empty response');
+        if (opts.feed && !looksLikeFeed(out)) throw new Error('Not a feed');
+        return out;
+      })));
+      TEXT_CACHE[url] = { ts: Date.now(), txt: txt };
+      return txt;
     } catch (e) {
-      lastErr = e;
-      if (e && e.name === 'AbortError') lastErr = new Error('Timed out');
+      lastErr = (e && e.errors && e.errors[0]) || e || new Error('Network error');
     }
   }
   throw lastErr || new Error('Network error');
@@ -1934,7 +1959,7 @@ function buildLibrary() {
   // podcasts
   const pods = [];
   (window.SEED_PODS || []).forEach((p, i) => {
-    const id = 'sp' + i;
+    const id = 'sp' + hash((p.f || p.n || '') + '');
     const feed = (DB.podFeeds || {})[id] || p.f || p.feed || '';
     pods.push({
       id: id, kind: 'pod', src: 'seed-pod', hot: p.h === 1,
@@ -3043,15 +3068,17 @@ function feedArtwork(xml) {
 }
 async function backfillPodArt(limit) {
   DB.podArt = DB.podArt || {};
-  const need = STATE.pods.filter((p) => !p.artwork && !DB.podArt[p.id] && (p.feed || p.name)).slice(0, limit || 20);
+  const fail = DB.podArtFail = DB.podArtFail || {};
+  const now = Date.now();
+  const need = STATE.pods.filter((p) => !p.artwork && !DB.podArt[p.id] && (p.feed || p.name) && !(fail[p.id] && now - fail[p.id] < 24 * 3600e3)).slice(0, limit || 8);
   if (!need.length) return 0;
   let got = 0, idx = 0;
-  const workers = new Array(3).fill(0).map(async () => {
+  const workers = new Array(2).fill(0).map(async () => {
     while (idx < need.length) {
       const p = need[idx++];
       let art = '';
       if (p.feed) {
-        try { art = feedArtwork(await fetchText(p.feed, { timeout: 12000 })) || ''; } catch (e) { }
+        try { art = feedArtwork(await fetchText(p.feed, { timeout: 9000, feed: true })) || ''; } catch (e) { }
       }
       if (!art) {
         try {
@@ -3064,11 +3091,13 @@ async function backfillPodArt(limit) {
           }
         } catch (e) { }
       }
-      if (art) { DB.podArt[p.id] = art; p.artwork = art; got++; }
+      if (art) { DB.podArt[p.id] = art; p.artwork = art; got++; delete fail[p.id]; }
+      else fail[p.id] = Date.now();
     }
   });
   await Promise.all(workers);
-  if (got) { save(true); renderPod(); renderHome(); }
+  save(true);
+  if (got) { renderPod(); renderHome(); }
   return got;
 }
 
@@ -3090,7 +3119,7 @@ async function openPodcast(p) {
       if (!res.length) throw new Error('Show not found');
       feed = res[0].feedUrl; art = art || res[0].artworkUrl600 || res[0].artworkUrl100; author = author || res[0].artistName;
     }
-    const xml = await fetchText(feed, { timeout: 20000 });
+    const xml = await fetchText(feed, { timeout: 16000, feed: true });
     if (!art) { art = feedArtwork(xml) || ''; if (art) { DB.podArt = DB.podArt || {}; DB.podArt[p.id] = art; } }
     const eps = parseRSS(xml);
     if (!eps.length) throw new Error('No episodes in feed');
@@ -3121,11 +3150,15 @@ async function openPodcast(p) {
     });
   } catch (e) {
     openSheet(p.name, '<div class="empty">' + icon('wifi') + '<div class="m">Could not load episodes</div>' +
-      '<div class="d">' + esc(e.message || 'Network error') + '. The directory may be blocked on your network — paste the show\'s RSS feed below instead.</div>' +
+      '<div class="d">' + esc(e.message || 'Network error') + '. The feed may be blocked on this network — retry, or paste the show\'s RSS feed below.</div>' +
+      '<div style="display:flex;gap:8px;margin-top:14px"><button class="btn primary sm" id="pfRetry">' + icon('refresh') + ' Retry</button>' +
+      '<a class="btn sm" href="https://podcasts.apple.com/in/search?term=' + encodeURIComponent(p.name) + '" target="_blank" rel="noopener">' + icon('external') + ' Apple Podcasts</a></div>' +
       '<div class="field" style="width:100%;margin-top:14px;text-align:left"><label>RSS feed for this show</label>' +
       '<input id="pfFeed" placeholder="https://…/feed.xml" autocomplete="off"></div>' +
       '<button class="btn primary" id="pfSave">Save feed</button></div>', {
       onOpen: (root) => {
+        const rt = root.querySelector('#pfRetry');
+        if (rt) rt.onclick = () => { closeSheet(); openPodcast(p); };
         const b = root.querySelector('#pfSave');
         if (b) b.onclick = () => {
           const v = root.querySelector('#pfFeed').value.trim();
@@ -5356,8 +5389,9 @@ function boot() {
 
   setTimeout(() => $('#splash').classList.add('gone'), 620);
   if (DB.settings.autoUpdate !== false) setTimeout(() => dailyRadioUpdate(false).catch(() => { }), 3000);
-  setTimeout(() => backfillPodArt(24).catch(() => { }), 4000);
-  setTimeout(() => backfillPodArt(24).catch(() => { }), 20000);
+  setTimeout(() => backfillPodArt(8).catch(() => { }), 5000);
+  setTimeout(() => backfillPodArt(8).catch(() => { }), 30000);
+  setTimeout(() => backfillPodArt(8).catch(() => { }), 90000);
 
   /* installable PWA shell (works when served over http/https) */
   try {
